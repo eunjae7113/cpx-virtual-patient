@@ -370,6 +370,7 @@
       out.legs[s].arm = { tgt: fp, nose: w, err, pole: pole(s) };
       out.legs[oth(s)].arm = { tgt: onThigh(oth(s)), pole: pole(oth(s)), rot: 0 };
       out.exam = { fp };
+      out.armPh = { s, nose: w, err };                                  // 팔 실사(drawArmPhoto): 코 쪽 비중·빗나감
     } else if (task === 'hts') {
       // 한쪽 발뒤꿈치를 반대쪽 무릎에 올리고 정강이를 따라 내림. 2번씩 번갈아
       const q0 = Math.max(p.R.brady, p.L.brady), per = 3.4 * (1 + 0.5 * q0);
@@ -411,7 +412,9 @@
         }
         const u = st.ph, e = ease(u);
         const tg = add(onThigh(s), [st.off[0], Math.sin(Math.PI * u) * 0.055 * Hh * st.amp, st.off[1]]);
-        out.legs[s].arm = { tgt: add(tg, trem(q, s === 'R' ? 0 : 2)), pole: pole(s), rot: lerp(st.r0, st.r1, e) };
+        const rot = lerp(st.r0, st.r1, e);
+        out.legs[s].arm = { tgt: add(tg, trem(q, s === 'R' ? 0 : 2)), pole: pole(s), rot };
+        (out.armPh = out.armPh || {})[s] = { flip: (1 - Math.cos(rot)) / 2, lift: Math.sin(Math.PI * u) * st.amp, off: st.off, tr: trem(q, s === 'R' ? 0 : 2) };   // 팔 실사: 손바닥 → 손등 비중·튀어 오름
       }
     } else if (task === 'dtr_leg' || task === 'dtr_arm') {
       // 반사망치로 힘줄을 침: 다리 = 오른 무릎 → 왼 무릎 → 오른 발목 → 왼 발목 / 팔 = 이두근 R·L → 상완요골근 R·L
@@ -431,6 +434,7 @@
         else { out.legs[s].ank = 8 - 24 * r; out.exam = { foot: s }; }           // 검사자가 발을 살짝 발등 쪽으로, 반사 = 발바닥 굽힘
       }
       out.hammer = { at, side: s, s: sw };
+      if (task === 'dtr_arm') out.armPh = { s, at, sw, r };                // 팔 실사: 망치 위치·반사 크기
       head = 10;
     } else if (task === 'clonus') {
       // 무릎을 살짝 굽힌 채 발을 빠르게 발등 쪽으로 굽혀 누르고 있음 → 박동(5~7 Hz) 수를 봄. 오른쪽 → 왼쪽
@@ -455,6 +459,7 @@
         const q = p[s], d = q.drift * ease(clamp((tt - 3) / 6, 0, 1)), ph = s === 'R' ? 0 : 1.3;
         const tw = p.pTrem * Math.sin(t * 40 + ph) + 0.25 * Math.sin(t * 1.3 + ph * 3);     // 자세 떨림 + 미세한 흔들림
         out.legs[s].arm = { sh: 88 - 30 * d + tw * 2.2, el: 3 + 22 * d, abd: 6 - 5 * d, rot: Math.PI - 1.3 * d + tw * 0.12 };
+        (out.armPh = out.armPh || { tt })[s] = { d, tw };   // 팔 실사: 처짐 정도·떨림
       }
     }
     const chains = {};
@@ -705,6 +710,111 @@
     leg(near === 'R' ? 'L' : 'R'); leg(near);
   };
 
+
+  // ------------------------------------------------------------------ 팔 검사 4개의 실사(tools/genai_scenes.py arm, 12-01)
+  // 같은 구도(환자 오른쪽 앞 비스듬히)에서 팔만 바꾼 사진들을 섞어 그리고, 떨림·빗나감·반사는 손 둘레만 그물(메시)로 밀어 움직임.
+  // 왼쪽 검사는 사진을 좌우로 뒤집음(왼쪽 앞에서 본 모습). 사진이 없는 외형(미성년자)은 3D 그대로
+  const ARM_T = { fnt: 1, ram: 1, drift: 1, dtr_arm: 1 };
+  P.setArmPhotos = function (m) { this.armPhotos = m || {}; this.armIm = {}; };
+  P.armSet = function () {
+    if (this.useLegs === false || !ARM_T[this.task] || !this.armPhotos || !this.pose || !this.pose.armPh) return null;
+    const d = this.armPhotos[this.av]; if (!d) return null;
+    if (!this.armIm[this.av]) { const I = this.armIm[this.av] = {}; for (const n in d.img) { const im = new Image(); im.onload = () => this.draw(); im.src = d.img[n]; I[n] = im; } }
+    const I = this.armIm[this.av]; for (const n in I) if (!I[n].complete || !I[n].naturalWidth) return null;
+    const ph = this.pose.armPh, t = this.task;
+    const mir = t === 'fnt' || t === 'dtr_arm' ? ph.s === 'L' : t === 'drift' ? (ph.L && ph.R && ph.L.d > ph.R.d + 0.01) : false;
+    return { m: d.marks, I, mir };
+  };
+  // 삼각형 하나: 사진의 (sx, sy) → 화면의 (dx, dy). 이음매가 안 보이게 1 px 넓혀 자름
+  function warpTri(g, im, a, b, c) {
+    const [x0, y0, u0, v0] = a, [x1, y1, u1, v1] = b, [x2, y2, u2, v2] = c;
+    const den = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0); if (Math.abs(den) < 1e-6) return;
+    const A = ((u1 - u0) * (y2 - y0) - (u2 - u0) * (y1 - y0)) / den, C = ((u2 - u0) * (x1 - x0) - (u1 - u0) * (x2 - x0)) / den;
+    const B = ((v1 - v0) * (y2 - y0) - (v2 - v0) * (y1 - y0)) / den, D = ((v2 - v0) * (x1 - x0) - (v1 - v0) * (x2 - x0)) / den;
+    const mx = (u0 + u1 + u2) / 3, my = (v0 + v1 + v2) / 3, gr = (u, v) => { const l = Math.hypot(u - mx, v - my) || 1; return [u + (u - mx) / l, v + (v - my) / l]; };
+    g.save(); g.beginPath(); g.moveTo(...gr(u0, v0)); g.lineTo(...gr(u1, v1)); g.lineTo(...gr(u2, v2)); g.closePath(); g.clip();
+    g.transform(A, B, C, D, u0 - A * x0 - C * y0, v0 - B * x0 - D * y0); g.drawImage(im, 0, 0); g.restore();
+  }
+  // 점 c 둘레(반지름 R) 를 d 만큼 밀기: 가운데는 다 밀리고 가장자리는 그대로(사진 좌표)
+  function warpPatch(g, im, c, R, d) {
+    if (Math.hypot(d[0], d[1]) < 0.4) return;
+    const N = 10, st = 2 * R / N, V = [];
+    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
+      const x = c[0] - R + i * st, y = c[1] - R + j * st, r = Math.hypot(x - c[0], y - c[1]) / R, f = r >= 1 ? 0 : (1 - r * r) ** 2;
+      V.push([x, y, x + d[0] * f, y + d[1] * f]);
+    }
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const p = j * (N + 1) + i, a = V[p], b = V[p + 1], c2 = V[p + N + 1], e = V[p + N + 2];
+      if (a[2] === a[0] && a[3] === a[1] && b[2] === b[0] && b[3] === b[1] && c2[2] === c2[0] && c2[3] === c2[1] && e[2] === e[0] && e[3] === e[1]) continue;
+      warpTri(g, im, a, b, c2); warpTri(g, im, b, e, c2);
+    }
+  }
+  P.drawArmPhoto = function (g, v) {
+    const m = v.m, I = v.I, ph = this.pose.armPh, t = this.task, Wp = m.W, Hp = m.H;
+    let cv = this._armCv; if (!cv || cv.width !== Wp || cv.height !== Hp) { cv = this._armCv = document.createElement('canvas'); cv.width = Wp; cv.height = Hp; }
+    const c = cv.getContext('2d'), sm = (a, b, x) => ease(clamp((x - a) / (b - a), 0, 1));
+    const lay = (n, a) => { if (a <= 0.003) return; c.globalAlpha = Math.min(1, a); c.drawImage(I[n], 0, 0, Wp, Hp); c.globalAlpha = 1; };
+    const K = m.ppm;                                   // 사진에서 1 m = 몇 px(손 근처)
+    const warps = [];                                  // [중심, 반지름, 밀기]
+    c.clearRect(0, 0, Wp, Hp);
+    if (t === 'fnt') {
+      const w = ph.nose, e = ph.err;                     // 0 = 검사자 손가락, 1 = 코. 반쯤 뻗은 사진(fnt_mid)이 있으면 세 장을 차례로
+      let tip;
+      if (I.fnt_mid) {
+        const a1 = sm(0.22, 0.38, w), a2 = sm(0.62, 0.78, w);
+        lay('fnt_out', 1); lay('fnt_mid', a1); lay('fnt_nose', a2);
+        const p1 = w < 0.5 ? [m.tip_out, m.tip_mid, sm(0.1, 0.5, w)] : [m.tip_mid, m.tip_nose, sm(0.5, 0.9, w)];
+        tip = [lerp(p1[0][0], p1[1][0], p1[2]), lerp(p1[0][1], p1[1][1], p1[2])];
+      } else {
+        const a = sm(0.35, 0.65, w); lay('fnt_out', 1); lay('fnt_nose', a);
+        tip = [lerp(m.tip_out[0], m.tip_nose[0], a), lerp(m.tip_out[1], m.tip_nose[1], a)];
+      }
+      warps.push([tip, m.R, [(e[2] * 0.8 + e[0] * 0.5) * K, -e[1] * K]]);
+    } else if (t === 'ram') {
+      lay('rest', 1);
+      for (const s of ['R', 'L']) {
+        const q = ph[s]; if (!q) continue; const h = m.hand[s], a = sm(0.15, 0.85, q.flip); if (a <= 0.003) continue;
+        // 손바닥 → 손등 사진을 그 손 둘레에만, 가장자리는 흐리게(두 손이 가까워 경계가 안 보이게)
+        const tc = this._armTmp || (this._armTmp = document.createElement('canvas')), r = m.Rh * 1.5; tc.width = tc.height = Math.ceil(2 * r);
+        const x = tc.getContext('2d'); x.drawImage(I.ram_up, h[0] - r, h[1] - r, 2 * r, 2 * r, 0, 0, 2 * r, 2 * r);
+        const gr = x.createRadialGradient(r, r, r * 0.45, r, r, r); gr.addColorStop(0, '#000'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+        x.globalCompositeOperation = 'destination-in'; x.fillStyle = gr; x.fillRect(0, 0, 2 * r, 2 * r);
+        c.globalAlpha = a; c.drawImage(tc, h[0] - r, h[1] - r); c.globalAlpha = 1;
+        warps.push([h, m.Rh * 1.6, [(q.off[0] + q.tr[2]) * K * 0.6, -(q.lift * 0.05 + q.off[1] * 0.3 + q.tr[1]) * K]]);
+      }
+    } else if (t === 'drift') {
+      const tt = ph.tt, sd = v.mir ? 'L' : 'R', os = v.mir ? 'R' : 'L';
+      // 처짐 d: 뻗은 팔 사진의 손을 처진 사진의 손 자리로 d 만큼 밀고, 처진 사진은 반대로 (1-d) 만큼 밀어 섞음(모핑) → 팔이 둘로 안 보임
+      const d = ph[sd].d, h0 = m.dhand.R, h1 = m.dhand1.R, dv = [h1[0] - h0[0], h1[1] - h0[1]], up = sm(0.9, 1.3, tt);
+      lay('rest', 1);
+      if (d < 0.02 || !I.drift_one) lay('drift', up);
+      else {
+        const t2 = this._armTmp2 || (this._armTmp2 = document.createElement('canvas')); t2.width = Wp; t2.height = Hp;
+        const x = t2.getContext('2d'), arm = m.R * 1.6;   // 얼굴까지 닿지 않게
+        x.drawImage(I.drift, 0, 0, Wp, Hp); warpPatch(x, I.drift, h0, arm, [dv[0] * d, dv[1] * d]);
+        const t3 = this._armTmp3 || (this._armTmp3 = document.createElement('canvas')); t3.width = Wp; t3.height = Hp;
+        const y = t3.getContext('2d'); y.drawImage(I.drift_one, 0, 0, Wp, Hp); warpPatch(y, I.drift_one, h1, arm, [-dv[0] * (1 - d), -dv[1] * (1 - d)]);
+        x.globalAlpha = sm(0.72, 0.9, d); x.drawImage(t3, 0, 0); x.globalAlpha = 1;   // 손바닥 엎침(처진 사진)은 끝 무렵에만 빨리 → 팔이 둘로 겹쳐 보이는 시간을 줄임
+        c.globalAlpha = up; c.drawImage(t2, 0, 0); c.globalAlpha = 1;
+      }
+      warps.push([[h0[0] + dv[0] * d, h0[1] + dv[1] * d], m.R, [0, -ph[sd].tw * 4]]); warps.push([m.dhand.L, m.R, [0, -ph[os].tw * 4]]);
+    } else {
+      const br = ph.at === 'br' && I.dtr_br_up && I.dtr_br_hit, up = br ? 'dtr_br_up' : 'dtr_up', hit = br ? 'dtr_br_hit' : 'dtr_hit';
+      lay(up, 1); lay(hit, sm(0.55, 0.95, ph.sw));
+      const h = m.dhit;                                // 반사: 아래팔이 굽혀지며 손이 올라감
+      warps.push([h, m.Rh * 2.2, [-ph.r * 0.03 * K, -ph.r * 0.08 * K]]);
+    }
+    // 화면에: 가로를 꽉 채우고(사진 3:2 → 2:1) 머리 위를 조금 남겨 세로 위치를 정함
+    // 화면에: 사진 전체가 보이게(세로 맞춤, 3:2 → 가운데 900 px), 양옆은 같은 사진을 크게 흐리게 깔아 채움
+    const k = H / Hp, ox = (W - Wp * k) / 2;
+    g.save(); g.fillStyle = '#d9dcdc'; g.fillRect(0, 0, W, H);
+    const kb = W / Wp; g.filter = 'blur(14px) brightness(0.96)'; g.drawImage(cv, 0, (H - Hp * kb) / 2, W, Hp * kb); g.filter = 'none';
+    g.translate(ox, 0); g.scale(k, k); if (v.mir) { g.translate(Wp, 0); g.scale(-1, 1); }
+    g.drawImage(cv, 0, 0);
+    for (const [cc, R, d] of warps) warpPatch(g, cv, cc, R, d);
+    g.restore();
+  };
+
   P.project = function (x, y, z) {               // 세계 좌표(m) → 화면
     const Hh = AV[this.av].h, lg = this._lg;
     if (lg && lg.close) {
@@ -738,8 +848,10 @@
     const g = this.g, dpr = this.c.width / W;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (this.task === 'babinski') { this.drawFoot(g); return; }
-    const legs = this.legSet();
+    const arms = this.armSet();
+    const legs = arms ? null : this.legSet();
     this._lg = legs ? this.legCam(legs) : null;
+    if (arms) this.drawArmPhoto(g, arms); else {
     this.drawRoom(g);
     this.drawPrints(g);
     // 3D 환자(실사 모델): 걷기·서기 검사에서 켜져 있으면 2D 마네킹 대신. 그림자는 2D 로
@@ -765,15 +877,16 @@
       if (cv) g.drawImage(cv, 0, 0, W, H);
       if (close) this.drawBody(g, this.pose, false, 'post');   // 검사자 손가락·손·망치는 3D 환자 위에 2D 로
     } else this.drawBody(g, this.pose);
+    }
     if (this.hud) {
       g.font = '600 15px "IBM Plex Sans KR", sans-serif'; const w = g.measureText(this.hud).width + 24;
       g.fillStyle = 'rgba(15,20,22,0.78)'; g.beginPath(); g.roundRect(14, 14, w, 32, 8); g.fill();
       g.fillStyle = '#fff'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(this.hud, 26, 30);
     }
     g.font = '12px "IBM Plex Sans KR", sans-serif'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
-    g.fillStyle = 'rgba(40,50,55,0.75)'; g.textAlign = 'right'; g.fillText(this.view === 'side' ? (CLOSE[this.task] ? '오른쪽 앞에서 비스듬히 봄' : '옆에서 봄 · 환자 오른쪽이 보임') : '앞에서 봄 · 환자 오른쪽 = 화면 왼쪽', W - 14, 22);
-    if (legs || (this.useBg !== false && this.bgImg && this.bgImg[this.bgKey()])) {
-      const tag = legs ? 'AI 생성 이미지' : 'AI 생성 배경';
+    g.fillStyle = 'rgba(40,50,55,0.75)'; g.textAlign = 'right'; g.fillText(arms ? (arms.mir ? '왼쪽 앞에서 비스듬히 봄' : '오른쪽 앞에서 비스듬히 봄') : this.view === 'side' ? (CLOSE[this.task] ? '오른쪽 앞에서 비스듬히 봄' : '옆에서 봄 · 환자 오른쪽이 보임') : '앞에서 봄 · 환자 오른쪽 = 화면 왼쪽', W - 14, 22);
+    if (arms || legs || (this.useBg !== false && this.bgImg && this.bgImg[this.bgKey()])) {
+      const tag = arms || legs ? 'AI 생성 이미지' : 'AI 생성 배경';
       g.font = '11px "IBM Plex Sans KR", sans-serif'; g.textAlign = 'left'; g.fillStyle = 'rgba(255,255,255,0.85)';
       g.strokeStyle = 'rgba(0,0,0,0.45)'; g.lineWidth = 3; g.strokeText(tag, 12, H - 10); g.fillText(tag, 12, H - 10);
     }
