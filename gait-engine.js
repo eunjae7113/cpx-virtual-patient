@@ -393,7 +393,8 @@
       const tr = trem(q, 1); z += tr[2]; hp[1] += tr[1];
       // 발뒤꿈치 → 발목 목표, 발은 발등을 약간 굽힌 채
       const [hip, kn] = ik2(L.th, L.sh, hp[0] - 0.012 * Hh, hp[1] + L.ank + 0.01 * Hh);
-      out.legs[s] = Object.assign(out.legs[s], { hip, knee: kn, ank: clamp(-(hip - kn) + (on ? 12 : 4), -30, 30), lat: z });
+      const lift = u < 0.25 ? ease(u / 0.25) : u < 0.78 ? 1 : 1 - ease((u - 0.78) / 0.22);     // 다리를 든 정도 → 바깥돌림(무릎이 바깥·아래로)
+      out.legs[s] = Object.assign(out.legs[s], { hip, knee: kn, ank: clamp(-(hip - kn) + (on ? 12 : 4), -30, 30), lat: z, roll: 0.7 * lift });
       for (const a of ['R', 'L']) out.legs[a].arm = { tgt: onBed(a), pole: [-0.3, -0.4, sgOf(a)] };
       head = 18; fwd = 4;
     } else if (task === 'ram') {
@@ -634,9 +635,9 @@
   };
   // 앉은 다리 카메라: 사진이 화면에 그대로 오도록(가까운 다리의 무릎이 사진 자리에) 투영 값을 정함. t = 0 자세(pose0)를 기준으로
   P.sitCam = function (v) {
-    const m = v.m, side = this.view === 'side', L = this.pose.L, Hh = AV[this.av].h, hts = this.task === 'hts', si = hts ? (side ? 0.92 : 0.62) : (side ? 1.1 : 0.72);   // heel to shin 은 무릎이 올라가므로 더 멀리서
+    const m = v.m, side = this.view === 'side', L = this.pose.L, Hh = AV[this.av].h, hts = this.task === 'hts', si = hts ? (side ? 0.74 : 0.62) : (side ? 1.1 : 0.72);   // heel to shin 은 무릎이 올라가므로 더 멀리서
     const shp = Math.hypot(m.knee.R[0] - m.ankle.R[0], m.knee.R[1] - m.ankle.R[1]);
-    const ox0 = (W - m.W * si) / 2, oy0 = hts ? (side ? 170 : 170) - m.knee.R[1] * si : (side ? 6 : -2) - m.pad * si;   // 사진 → 화면
+    const ox0 = (W - m.W * si) / 2, oy0 = hts ? (side ? 272 : 170) - m.knee.R[1] * si : (side ? 6 : -2) - m.pad * si;   // 사진 → 화면
     const S = si * shp / L.sh, J0 = this.drawBody(this.g, this.pose0, true), kR = J0.legs.R.knee, kL = J0.legs.L.knee;
     const scrK = (s) => [m.knee[s][0] * si + ox0, m.knee[s][1] * si + oy0];
     let lg;
@@ -659,14 +660,36 @@
       const c0 = Math.cos(t0), s0 = Math.sin(t0), c1 = Math.cos(t), s1 = Math.sin(t);
       return { an, an0, t, t0, sa, map: (p) => { const dx = p[0] - an0[0], dy = p[1] - an0[1], u = (dx * c0 + dy * s0) * sa, v = (-dx * s0 + dy * c0) * si; return [an[0] + u * c1 - v * s1, an[1] + u * s1 + v * c1]; } };
     };
-    const put = (im, x, dim) => { g.save(); if (dim) g.filter = 'brightness(0.84)'; g.translate(x.an[0], x.an[1]); g.rotate(x.t); g.scale(x.sa, si); g.rotate(-x.t0); g.translate(-x.an0[0], -x.an0[1]); g.drawImage(im, 0, 0, m.W, m.H); g.restore(); };
+    // clip = [점, 방향, 쪽]: 사진 좌표에서 점을 지나고 방향에 수직인 선의 한쪽(쪽 > 0 = 방향 쪽)만 그림
+    const put = (im, x, dim, clip) => {
+      g.save(); if (dim) g.filter = 'brightness(0.84)'; g.translate(x.an[0], x.an[1]); g.rotate(x.t); g.scale(x.sa, si); g.rotate(-x.t0); g.translate(-x.an0[0], -x.an0[1]);
+      if (clip) { const [q, d, sd] = clip, l = Math.hypot(d[0], d[1]) || 1, u = [d[0] / l, d[1] / l], n = [-u[1], u[0]], B = 4000;
+        g.beginPath(); g.moveTo(q[0] + n[0] * B, q[1] + n[1] * B); g.lineTo(q[0] - n[0] * B, q[1] - n[1] * B); g.lineTo(q[0] - n[0] * B + u[0] * B * sd, q[1] - n[1] * B + u[1] * B * sd); g.lineTo(q[0] + n[0] * B + u[0] * B * sd, q[1] + n[1] * B + u[1] * B * sd); g.closePath(); g.clip(); }
+      g.drawImage(im, 0, 0, m.W, m.H); g.restore();
+    };
     const leg = (s, dim) => {
       const l = J.legs[s], l0 = lg.j0.legs[s], H = W3(l.hip), K = W3(l.knee), A = W3(l.ankle), T = W3(l.toe), H0 = W3(l0.hip), K0 = W3(l0.knee), A0 = W3(l0.ankle), T0 = W3(l0.toe);
       const pk = m.knee[s], pa = m.ankle[s], pt = m.toe[s], ph = [pk[0] + (H0[0] - K0[0]) / si, pk[1] + (H0[1] - K0[1]) / si];
-      const xs = xf(pk, pa, K, A, K0, A0, [0.6, 1.2, 1.4]), Ad = xs.map(pa);                   // 발은 종아리 조각의 발목 자리에 붙임(사진과 엔진의 비율 차이로 틈이 안 생기게)
+      // 앞에서 볼 때는 허벅지가 짧게 보여 각도가 튀므로 무릎 기준·각도 제한. 비스듬히 볼 때는 아래 thighObl(엉덩관절 고정, 무릎은 엔진 위치 그대로)
+      const Kd = K, xs = xf(pk, pa, Kd, A, K0, A0, [0.6, 1.2, 1.4]), Ad = xs.map(pa);   // 발은 종아리 조각의 발목 자리에 붙임(사진과 엔진의 비율 차이로 틈이 안 생기게)
       put(I['foot' + s], xf(pa, pt, Ad, [Ad[0] + T[0] - A[0], Ad[1] + T[1] - A[1]], A0, T0, [0.75, 1.25, 1.2]), dim);
       put(I['shank' + s], xs, dim);
-      put(I['thigh' + s], xf(pk, ph, K, H, K0, H0, [0.75, 1.25, 0.55]), dim);
+      if (lg.obl) thighObl(I['thigh' + s], ph, pk, H, K, H0, K0, dim);
+      else put(I['thigh' + s], xf(pk, ph, K, H, K0, H0, [0.75, 1.25, 0.55]), dim);
+    };
+    // 비스듬히 본 허벅지: 엉덩관절은 제자리, 무릎은 엔진의 무릎 자리로 가게 기울여 늘림(아핀). 사진의 '위' 방향은 허벅지가 돈 각도의 일부(TW)만 돌려
+    // 반바지 윗부분·엉덩이가 통째로 돌아가지 않게 함(조각을 통째로 돌리면 다리를 들 때 반바지 끝단이 비틀려 보였음)
+    const TW = 0.35;
+    const thighObl = (im, ph, pk, H, K, H0, K0, dim) => {
+      const u0 = [pk[0] - ph[0], pk[1] - ph[1]], L0 = Math.hypot(u0[0], u0[1]), v0 = [0, -L0];
+      const u1 = [K[0] - H[0], K[1] - H[1]], dth = Math.atan2(Math.sin(ang(H, K) - ang(H0, K0)), Math.cos(ang(H, K) - ang(H0, K0))) * TW, c = Math.cos(dth), sn = Math.sin(dth);
+      const v1 = [(v0[0] * c - v0[1] * sn) * si, (v0[0] * sn + v0[1] * c) * si];
+      const det = u0[0] * v0[1] - u0[1] * v0[0];                                          // [u1 v1]·[u0 v0]⁻¹
+      const iA = v0[1] / det, iB = -u0[1] / det, iC = -v0[0] / det, iD = u0[0] / det;     // 역행렬 (열 우선: [iA iC; iB iD])
+      const a = u1[0] * iA + v1[0] * iB, b = u1[1] * iA + v1[1] * iB, cc = u1[0] * iC + v1[0] * iD, d = u1[1] * iC + v1[1] * iD;
+      g.save(); if (dim) g.filter = 'brightness(0.84)';
+      g.transform(a, b, cc, d, H[0] - (a * ph[0] + cc * ph[1]), H[1] - (b * ph[0] + d * ph[1]));
+      g.drawImage(im, 0, 0, m.W, m.H); g.restore();
     };
     if (lg.obl) { leg('L', true); leg('R', false); }                         // 환자 오른쪽 앞에서 봄: 오른다리가 가까움
     else { const up = J.legs.R.knee[1] > J.legs.L.knee[1] + 0.005 ? 'R' : J.legs.L.knee[1] > J.legs.R.knee[1] + 0.005 ? 'L' : null; if (up) { leg(up === 'R' ? 'L' : 'R'); leg(up); } else { leg('L'); leg('R'); } }
@@ -736,8 +759,14 @@
     g.transform(A, B, C, D, u0 - A * x0 - C * y0, v0 - B * x0 - D * y0); g.drawImage(im, 0, 0); g.restore();
   }
   // 점 c 둘레(반지름 R) 를 d 만큼 밀기: 가운데는 다 밀리고 가장자리는 그대로(사진 좌표)
+  let wpC = null;
   function warpPatch(g, im, c, R, d) {
     if (Math.hypot(d[0], d[1]) < 0.4) return;
+    // 둘레(밀리는 거리만큼 여유)만 작은 캔버스로 잘라 그 조각에서 삼각형을 그림 → 삼각형마다 큰 사진 전체를 그리지 않아 빠름
+    const pad = Math.ceil(R + Math.hypot(d[0], d[1]) + 4), x0 = Math.floor(c[0] - pad), y0 = Math.floor(c[1] - pad), sz = 2 * pad;
+    wpC = wpC || document.createElement('canvas'); if (wpC.width < sz || wpC.height < sz) { wpC.width = sz; wpC.height = sz; }
+    const wx = wpC.getContext('2d'); wx.clearRect(0, 0, sz, sz); wx.drawImage(im, -x0, -y0);
+    g.save(); g.translate(x0, y0); c = [c[0] - x0, c[1] - y0]; im = wpC;
     const N = 10, st = 2 * R / N, V = [];
     for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
       const x = c[0] - R + i * st, y = c[1] - R + j * st, r = Math.hypot(x - c[0], y - c[1]) / R, f = r >= 1 ? 0 : (1 - r * r) ** 2;
@@ -748,6 +777,7 @@
       if (a[2] === a[0] && a[3] === a[1] && b[2] === b[0] && b[3] === b[1] && c2[2] === c2[0] && c2[3] === c2[1] && e[2] === e[0] && e[3] === e[1]) continue;
       warpTri(g, im, a, b, c2); warpTri(g, im, b, e, c2);
     }
+    g.restore();
   }
   P.drawArmPhoto = function (g, v) {
     const m = v.m, I = v.I, ph = this.pose.armPh, t = this.task, Wp = m.W, Hp = m.H;
@@ -808,7 +838,13 @@
     // 화면에: 사진 전체가 보이게(세로 맞춤, 3:2 → 가운데 900 px), 양옆은 같은 사진을 크게 흐리게 깔아 채움
     const k = H / Hp, ox = (W - Wp * k) / 2;
     g.save(); g.fillStyle = '#d9dcdc'; g.fillRect(0, 0, W, H);
-    const kb = W / Wp; g.filter = 'blur(14px) brightness(0.96)'; g.drawImage(cv, 0, (H - Hp * kb) / 2, W, Hp * kb); g.filter = 'none';
+    const kb = W / Wp, bk = this.av + t + (v.mir ? 'm' : '');
+    if (this._armBgKey !== bk) {   // 양옆 흐린 배경은 외형·검사마다 한 번만 만들어 둠(매 화면 흐리게 하면 한 장에 0.2초 걸려 동작이 멈칫했음)
+      const bc = this._armBg || (this._armBg = document.createElement('canvas')); bc.width = W; bc.height = H;
+      const y = bc.getContext('2d'); y.fillStyle = '#d9dcdc'; y.fillRect(0, 0, W, H); y.filter = 'blur(14px) brightness(0.96)'; y.drawImage(cv, 0, (H - Hp * kb) / 2, W, Hp * kb); y.filter = 'none';
+      this._armBgKey = bk;
+    }
+    g.drawImage(this._armBg, 0, 0, W, H);
     g.translate(ox, 0); g.scale(k, k); if (v.mir) { g.translate(Wp, 0); g.scale(-1, 1); }
     g.drawImage(cv, 0, 0);
     for (const [cc, R, d] of warps) warpPatch(g, cv, cc, R, d);
@@ -1005,7 +1041,15 @@
       const c = o.chains[s], l = o.legs[s], h = hipP(s), fs = (o.footShift && o.footShift[s]) || 0;
       const fz = l.lat + (o.standing ? 0 : pv.z * 0.15);
       const kz = lerp(h[2], fz, 0.5);
-      return { hip: h, knee: [c.knee[0], h[1] + c.knee[1], kz], ankle: [c.ankle[0] + fs, h[1] + c.ankle[1], fz], heel: [c.heel[0] + fs, h[1] + c.heel[1], fz], toe: [c.toe[0] + fs, h[1] + c.toe[1], fz + (l.outToe ? (s === 'R' ? -1 : 1) * 0.04 : 0)] };
+      let knee = [c.knee[0], h[1] + c.knee[1], kz];
+      if (l.roll) {   // 다리 바깥돌림(엉덩관절 → 발목 축으로 무릎을 바깥쪽으로 돌림, 뼈 길이 그대로): heel to shin 에서 '4'자로 다리를 꼬는 모양
+        const an = [c.ankle[0] + fs, h[1] + c.ankle[1], fz], ax = norm([an[0] - h[0], an[1] - h[1], an[2] - h[2]]), v = [knee[0] - h[0], knee[1] - h[1], knee[2] - h[2]];
+        const rot = (th) => { const cs = Math.cos(th), sn = Math.sin(th), d = ax[0] * v[0] + ax[1] * v[1] + ax[2] * v[2], cr = [ax[1] * v[2] - ax[2] * v[1], ax[2] * v[0] - ax[0] * v[2], ax[0] * v[1] - ax[1] * v[0]];
+          return [0, 1, 2].map(i => h[i] + v[i] * cs + cr[i] * sn + ax[i] * d * (1 - cs)); };
+        const a = rot(l.roll), b = rot(-l.roll), out = s === 'R' ? -1 : 1;
+        knee = (a[2] - b[2]) * out > 0 ? a : b;
+      }
+      return { hip: h, knee, ankle: [c.ankle[0] + fs, h[1] + c.ankle[1], fz], heel: [c.heel[0] + fs, h[1] + c.heel[1], fz], toe: [c.toe[0] + fs, h[1] + c.toe[1], fz + (l.outToe ? (s === 'R' ? -1 : 1) * 0.04 : 0)] };
     };
     const legs = { R: leg('R'), L: leg('L') };
     // 몸통: 골반 위로 앞·옆 기울기
