@@ -140,6 +140,27 @@
     const objs = rows.slice(hi + 1).filter(r => r && r.some(c => c !== '' && c != null)).map(r => Object.fromEntries(head.map((h, i) => [h || 'col' + i, r[i] == null ? '' : r[i]])));
     const out = []; walk(objs, meta, out, file, 0); return out;
   }
+  // ---------------------------------------------------------------- 교수님 면담 프로그램(dCPX) 로그 CSV(12-21 실제 파일로 확인)
+  // 파일 이름 = 날짜6_학번_증상_질환_results_세션.csv · 머리줄 Question,Answer · 'Score' 줄부터는 그 프로그램의 AI 채점표
+  // 주의: Question 칸이 환자 말, Answer 칸이 학생 말(거꾸로) → 이름을 믿지 않고 말투로 어느 쪽이 학생인지 정함
+  const DOC_RE = /나요|세요|셨|까요|습니까|하겠습니다|볼게요|학생 ?의사|진료를? ?마치/, PT_RE = /^(네|아니요|아니오|음|아,|글쎄)/;
+  // 그 프로그램 증례 → 우리 케이스(증상과 질환이 모두 같은 것만). 나머지는 증례 평가 기준 'd:이름'으로만 평가
+  const DCPX_CASE = { '발열_신우신염': '318', '기침_역류식도': '182' };
+  function fromDcpx(rows, file) {
+    const h = (rows[0] || []).map(norm);
+    if (h.length !== 2 || h[0] !== 'question' || h[1] !== 'answer') return null;
+    let end = rows.findIndex((r, i) => i && String(r[0]).trim() === 'Score' && !r[1]); if (end < 0) end = rows.length;
+    const body = rows.slice(1, end).filter(r => r.length >= 2 && (r[0] || r[1]));
+    if (!body.length) return null;
+    const sc = [0, 1].map(c => body.reduce((a, r) => a + (DOC_RE.test(r[c]) ? 1 : 0) - (PT_RE.test(String(r[c]).trim()) ? 1 : 0), 0));
+    const doc = sc[0] > sc[1] ? 0 : 1, turns = [];
+    const m = file.replace(/^.*[\\/]/, '').match(/^(\d{2})(\d{2})(\d{2})_([^_]+)_(.+)_results_(.+)\.csv$/i) || [];
+    let blank = 0;
+    for (const r of body) { if (String(r[doc] || '').trim()) turns.push({ at: null, who: 'doc', text: String(r[doc]).trim() }); else blank++; if (String(r[1 - doc] || '').trim()) turns.push({ at: null, who: 'pt', text: String(r[1 - doc]).trim() }); }
+    const tail = rows.slice(end).map(r => r.join(',')).join('\n'), fs = tail.match(/Final Score:\s*(\d+)/), fb = tail.match(/Feedback:\s*([\s\S]*)$/);
+    return [{ hid: 'h' + (++seq).toString(36) + Math.random().toString(36).slice(2, 5), file, sid: m[6] || null, student: m[4] || null, caseRef: DCPX_CASE[m[5]] || m[5] || null, dcpx: m[5] || null,
+      start: m[1] ? new Date(2000 + +m[1], m[2] - 1, +m[3], 12).getTime() : null, approx: true, blank, turns, ext: { score: fs ? +fs[1] : null, fb: fb ? fb[1].trim().replace(/^"|"$/g, '') : '' } }];
+  }
   function parseCsv(t) {
     t = t.replace(/^﻿/, '');
     const sep = (t.split('\n')[0].match(/\t/g) || []).length > (t.split('\n')[0].match(/,/g) || []).length ? '\t' : ',';
@@ -198,6 +219,32 @@
     }
     return out;
   }
+  // ---------------------------------------------------------------- 의무기록 docx(12-27): 면담 뒤 학생이 적은 SOAP. A(Assessment)의 Problem List = 학생이 낸 진단
+  // 파일 이름 = 학번_증상_질환_YYYY-MM-DD_hh-mm-ss.docx · 본문 '학생 ID:', '시험 시나리오:', 'S (Subjective)…O…A (Assessment)- Problem List: …P (Plan)'
+  // DOMParser 없이(노드에서도 돌게) 글자만 뽑음
+  async function fromDocx(buf, file) {
+    const get = await unzip(buf), x = await get('word/document.xml'); if (!x) return null;
+    const ent = (t) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+    const paras = (x.match(/<w:p[ >][\s\S]*?<\/w:p>/g) || []).map(p => ent(p.replace(/<w:(br|tab|cr)\/>/g, '\n').replace(/<\/w:p>/g, '').replace(/<[^>]+>/g, '')).trim()).filter(Boolean);
+    const all = paras.join('\n'), f = (re) => { const m = all.match(re); return m ? m[1].trim() : ''; };
+    const nm = file.replace(/^.*[\\/]/, '').match(/^([^_]+)_(.+)_(\d{4})-(\d{2})-(\d{2})_/) || [];
+    const sec = (a, b) => f(new RegExp(a + '[\\s\\S]*?\\)\\s*-?\\s*([\\s\\S]*?)\\s*(?=' + b + '|$)'));
+    const A = sec('A \\(Assessment', 'P \\(Plan').replace(/^Problem List\s*:\s*/i, '').replace(/^-\s*/, '').trim();
+    if (!A && !/SOAP|Assessment/.test(all)) return null;
+    return { kind: 'mr', file, student: f(/학생 ID\s*:\s*(\S+)/) || nm[1] || null, dcpx: f(/시험 시나리오\s*:\s*(\S+)/) || nm[2] || null,
+      date: nm[3] ? new Date(+nm[3], nm[4] - 1, +nm[5], 12).getTime() : null,
+      S: sec('S \\(Subjective', 'O \\(Objective'), O: sec('O \\(Objective', 'A \\(Assessment'), A, P: sec('P \\(Plan', '$^').replace(/^Plan\s*:\s*/i, '') };
+  }
+  // 면담 기록에 같은 학생·같은 증례의 의무기록을 붙임(날짜가 달라도 — 가장 가까운 날짜)
+  function attachMr(logs, mrs) {
+    for (const h of logs) {
+      const C = mrs.filter(m => m.student && String(m.student) === String(h.student) && m.dcpx === h.dcpx);
+      const d = (m) => h.start && m.date ? Math.abs(m.date - h.start) : 0;
+      const m = C.sort((a, b) => d(a) - d(b))[0];
+      if (m) h.mr = { A: m.A, file: m.file, date: m.date, same: !h.start || d(m) < 36e5 * 24 };
+    }
+    return logs;
+  }
   // ---------------------------------------------------------------- 파일 하나 읽기 → { logs: 면담 기록[], recs: 진찰실 기록[] }
   const isPeRec = (o) => o && typeof o === 'object' && o.rid && o.case && Array.isArray(o.ev);
   function fromAny(j, file) {
@@ -208,13 +255,17 @@
   }
   async function readFile(name, data) {
     const low = name.toLowerCase();
+    if (/\.docx$/.test(low)) {
+      const buf = data instanceof ArrayBuffer ? data : data.buffer ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : await data.arrayBuffer();
+      const m = await fromDocx(buf, name); return { logs: [], recs: [], mrs: m ? [m] : [] };
+    }
     if (/\.xlsx$/.test(low) || (data instanceof ArrayBuffer && new Uint8Array(data, 0, 2).join() === '80,75')) {
       const buf = data instanceof ArrayBuffer ? data : await data.arrayBuffer();
       const logs = []; for (const s of await xlsxSheets(buf)) logs.push(...fromRows(s.rows, name + (s.name ? ' · ' + s.name : '')));
       return { logs, recs: [] };
     }
     const text = typeof data === 'string' ? data : data instanceof ArrayBuffer ? new TextDecoder().decode(data) : await data.text();
-    if (/\.(csv|tsv|txt)$/.test(low)) return { logs: fromRows(parseCsv(text), name), recs: [] };
+    if (/\.(csv|tsv|txt)$/.test(low)) return { logs: fromDcpx(parseCsv(text), name) || fromRows(parseCsv(text), name), recs: [] };
     try { return fromAny(JSON.parse(text.replace(/^﻿/, '')), name); }
     catch (e) {   // 한 줄에 JSON 하나(JSONL)
       const L = text.split(/\r?\n/).filter(x => x.trim()).map(x => { try { return JSON.parse(x); } catch (er) { return null; } }).filter(Boolean);
@@ -225,10 +276,12 @@
   // ---------------------------------------------------------------- 학생 문장 → 질문 id / 말하기(case_flow.py BOOK_Q·SAY_RE, Claude 초안)
   let RX = null;
   function classify(text, F) {
-    if (!RX) RX = { q: (F.qre || []).map(([p, ids]) => [new RegExp(p), ids]), s: (F.sre || []).map(([id, p]) => [id, new RegExp(p)]), form: new RegExp(F.qform || '\\?') };
+    if (!RX) RX = { p: (F.pre || []).map(([p, ids]) => [new RegExp(p, 'i'), ids]), act: new RegExp(F.pact || '$^'), no: new RegExp(F.pno || '$^'), q: (F.qre || []).map(([p, ids]) => [new RegExp(p), ids]), s: (F.sre || []).map(([id, p]) => [id, new RegExp(p)]), form: new RegExp(F.qform || '\\?') };
     const t = String(text).replace(/\s+/g, ' ').trim();
     const say = () => { for (const [id, re] of RX.s) if (re.test(t)) return id; return null; };
     const isQ = RX.form.test(t);
+    // 말로 하는 신체진찰('복부 촉진하겠습니다', '입 아 해보세요', '갑상선 진찰 결과는요?') → 78항목
+    if (RX.p.length && RX.act.test(t) && !RX.no.test(t)) { const ids = []; for (const [re, L] of RX.p) if (re.test(t)) for (const i of L) if (!ids.includes(i)) ids.push(i); if (ids.length) return { k: 'pe', ids }; }
     // 요약·진찰 설명·마무리는 물음 꼴이어도 말하기('정리해 보면 …맞죠?', '궁금하신 점 있으세요?'). 진단·계획은 물음이 아닐 때만('검사 받은 적 있나요?'는 병력)
     for (const [id, re] of RX.s) if ((id === 'summary' || id === 'pe_intro' || id === 'close') && re.test(t)) return { k: 's', ids: [id] };
     if (!isQ) { const s = say(); if (s) return { k: 's', ids: [s] }; }
@@ -247,5 +300,5 @@
     const s = say(); if (s) return { k: 's', ids: [s] };
     return { k: 'h', ids: [] };
   }
-  window.InterviewLink = { readFile, classify, timeOf, parseCsv, fromJson, fromRows, _xlsx: xlsxSheets };
+  window.InterviewLink = { readFile, attachMr, classify, timeOf, parseCsv, fromJson, fromRows, _xlsx: xlsxSheets };
 })();
