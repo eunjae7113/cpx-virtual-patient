@@ -70,11 +70,11 @@
     const td = ord.every((x, i) => !i || x >= ord[i - 1]);           // 위 칸을 먼저 가르고 아래 칸으로(첫 질문 기준)
     let stop = null; for (const s of E) if (!s.ok) { stop = s; break; }   // 처음 놓친 갈림길
     const fb = [];
-    if (E.length && !stop) fb.push(['+', `순서도의 갈림길 ${E.length}곳을 모두 가르며 ${steps[steps.length - 1].n}까지 내려갔습니다.`]);
+    if (E.length && !stop) fb.push(['+', `순서도의 갈림길 ${E.length}곳의 질문을 모두 하며 ${steps[steps.length - 1].n}까지 내려갔습니다.`]);
     if (E.length && !stop && td && E.length > 1) fb.push(['+', '위 갈림길부터 차례로 좁혀 내려갔습니다.']);
     if (stop) {
       const ex = stop.need.map(t => stop.bx[t]).filter(Boolean)[0];
-      fb.push(['-', `'${stop.n}' 갈림길(다른 갈래: ${stop.alt.slice(0, 3).join(', ') || '—'})을 가르는 질문·진찰이 없었습니다.` + (ex ? ` 예: ${ex.replace(/\s*\(책.*$/, '').slice(0, 60)}` : '')]);
+      fb.push(['-', `'${stop.n}' 갈림길(다른 갈래: ${stop.alt.slice(0, 3).join(', ') || '—'})의 질문(병력 질문·신체진찰)을 하지 않았습니다.` + (ex ? ` 예: ${ex.replace(/\s*\(책.*$/, '').slice(0, 60)}` : '')]);
     }
     if (P.length > 1 && !td) fb.push(['-', '아래 갈림길을 먼저 확인하고 위 갈림길은 나중에 확인했습니다 — 큰 갈래부터 좁혀 가세요.']);
     const end = steps[steps.length - 1];
