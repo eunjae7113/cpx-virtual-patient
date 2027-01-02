@@ -62,8 +62,8 @@
   function gates(def, toks) {
     if (!def || !def.gates || !def.gates.length) return null;
     const at = new Map(); toks.forEach((t, i) => { if (!at.has(t)) at.set(t, i); });
-    // 책에 질문이 없는 갈림길(fill, 2027-01-02 tools/gate_fill.py): 병력·진찰로 가를 수 있는 곳(H·B)은 AI 보충 질문을 붙여 둠.
-    // opt.fill 이 켜져 있을 때만 그 보충 질문으로 매김(교수님 답 전이라 기본은 끔) — 꺼져 있어도 했는지는 보여 줌(sug)
+    // 책에 질문이 없는 갈림길(fill, 2027-01-02 tools/gate_fill.py): 병력·진찰로 가를 수 있는 곳(H·B)은 AI 보충 평가 기준을 붙여 둠.
+    // opt.fill 이 켜져 있을 때만 그 보충 평가 기준으로 매김(교수님 답 전이라 기본은 끔) — 꺼져 있어도 했는지는 보여 줌(sug)
     const steps = def.gates.map(g => {
       const f = !g.by.length && g.fill && /[HB]/.test(g.fill.k) ? g.fill : null, ai = !!(f && opt.fill);
       const by = ai ? f.sug : g.by, hit = by.filter(t => at.has(t)), first = hit.length ? Math.min(...hit.map(t => at.get(t))) : null;
