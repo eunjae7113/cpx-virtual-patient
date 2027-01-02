@@ -89,6 +89,44 @@
     }
     return { steps, n: E.length, pass: P.length, td, stop: stop && stop.n, full: E.length > 0 && !stop, fb };
   }
+  // ---------------------------------------------------------------- 신체진찰 흐름(2027-01-02, 사용자: 신체진찰을 증례에 맞게 순서도 흐름대로 했는지 — 순서도가 단순하니 방안을 더 찾기)
+  // ① 가르는 진찰: 갈림길마다 그 칸을 가르는 신체진찰(책 갈림길 질문 중 진찰 + opt.fill 이면 AI 보충 평가 기준 중 진찰)을 했는지
+  //    pe ✔ 진찰로 확인 · hx △ 병력으로만 · miss ✘ · none '·' 가르는 진찰이 없는 칸
+  // ② 소견 → 추론: 이 환자의 이상 소견(def.finds, tools/case_eval.py add_finds)을 진찰로 보았는지, 본 뒤에 더 아래 갈림길을 확인했거나 진단이 맞았는지(이음)
+  // goalSt = 진단 판정(ok·near·ddx·no·none), nm = 토큰 → 이름
+  function peFlow(def, toks, goalSt, nm) {
+    if (!def || !def.gates || !def.gates.length) return null;
+    nm = nm || ((t) => t);
+    const at = new Map(); toks.forEach((t, i) => { if (!at.has(t)) at.set(t, i); });
+    const crit = (g) => g.by.concat(!g.by.length && g.fill && /[HB]/.test(g.fill.k) && opt.fill ? g.fill.sug : []);
+    const steps = def.gates.map((g) => {
+      const c = crit(g), disc = c.filter(t => t.startsWith('pe:')), pe = disc.filter(t => at.has(t)), hx = c.filter(t => t.startsWith('q:') && at.has(t));
+      const st = !disc.length ? 'none' : pe.length ? 'pe' : hx.length ? 'hx' : 'miss';
+      return { n: g.n, leaf: g.leaf, st, disc, pe, ai: !g.by.length && !!disc.length };
+    });
+    const dxOk = goalSt === 'ok' || goalSt === 'near';
+    const finds = (def.finds || []).map((f) => {
+      const i = at.has(f.t) ? at.get(f.t) : null;
+      let deeper = false;
+      if (i != null) for (let j = Math.max(f.g, 0) + (f.g >= 0 ? 1 : 0); j < def.gates.length; j++) if (crit(def.gates[j]).some(t => at.has(t) && at.get(t) > i)) { deeper = true; break; }
+      return { t: f.t, x: f.x, g: f.g, seen: i != null, link: i != null && (deeper || dxOk), deeper };
+    });
+    const E = steps.filter(s => s.st !== 'none'), P = E.filter(s => s.st === 'pe'), S = finds.filter(f => f.seen), L = S.filter(f => f.link);
+    const key = finds.filter(f => f.g >= 0), keyMiss = key.filter(f => !f.seen);
+    const fb = [];
+    if (E.length && P.length === E.length) fb.push(['+', `진찰로 가를 수 있는 갈림길 ${E.length}곳을 모두 진찰로 확인했습니다.`]);
+    const h = E.find(s => s.st === 'hx'), m = E.find(s => s.st === 'miss');
+    if (h) fb.push(['-', `'${h.n}' 갈림길은 병력으로만 짚었습니다. 진찰로도 확인하세요: ${h.disc.slice(0, 3).map(nm).join(', ')}`]);
+    if (m) fb.push(['-', `'${m.n}' 갈림길을 가르는 진찰을 하지 않았습니다: ${m.disc.slice(0, 3).map(nm).join(', ')}`]);
+    if (keyMiss.length) fb.push(['-', `순서도 길 위의 이상 소견을 보지 못했습니다: ${[...new Set(keyMiss.map(f => nm(f.t)))].slice(0, 4).join(', ')}`]);
+    const ok = L.filter(f => f.deeper)[0];
+    if (ok) fb.push(['+', `'${nm(ok.t)}'에서 이상 소견을 보고 더 아래 갈림길로 좁혀 갔습니다.`]);
+    else if (L.length) fb.push(['+', `본 이상 소견(${nm(L[0].t)})과 맞는 진단에 도착했습니다.`]);
+    const un = S.filter(f => !f.link);
+    if (un.length) fb.push(['-', `이상 소견을 보고도(${[...new Set(un.map(f => nm(f.t)))].slice(0, 3).join(', ')}) 그 뒤에 좁혀 가지 않았고 진단도 맞지 않았습니다 — 본 소견이 어느 갈래를 가리키는지 생각해 보세요.`]);
+    if (dxOk && finds.length && !S.length) fb.push(['-', '진단은 맞혔지만 이 환자의 이상 소견을 진찰로 하나도 확인하지 않았습니다.']);
+    return { steps, n: E.length, pe: P.length, finds, seen: S.length, link: L.length, key: key.length, fb };
+  }
   // ---------------------------------------------------------------- 목표(진단) 도달: 학생이 적은 진단명 ↔ 맞음·비슷함 이름(tools/book/dx_accept.txt)
   const nz = (s) => String(s || '').toLowerCase().replace(/불안정/g, '비특이').replace(/갑상샘/g, '갑상선').replace(/급성|만성|의심|[^가-힣a-z0-9]/g, '');
   const abbr = (n) => /^[a-z0-9]{2,4}$/.test(n);
@@ -117,5 +155,5 @@
     if (g.st === 'no') return good ? '필요한 것은 대부분 확인했지만 결론이 다릅니다. 모은 정보를 다시 해석해 보세요.' : '진단과 과정 모두 다시 살펴보세요.';
     return '';
   }
-  root.CaseEval = { goal, spoken, verdict, GOAL, run, gates, NAME, MAX, opt };
+  root.CaseEval = { goal, spoken, verdict, GOAL, run, gates, peFlow, NAME, MAX, opt };
 })(typeof window !== 'undefined' ? window : globalThis);
