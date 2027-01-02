@@ -58,13 +58,18 @@
   // ---------------------------------------------------------------- 갈림길 흐름(12-27, 교수님 방향: 순서도를 위에서 아래로 따라가 갈림길마다 가르는 질문·진찰로 좁혀 진단명에 도착)
   // def.gates = 정답 경로의 칸마다 { n 칸 이름, alt 다른 갈래, by 가르는 질문·진찰, own 이 칸만 가르는 것, bx 책 문장 } (tools/case_eval.py)
   // 통과 = by 중 하나를 함. by 가 없는 칸 = 책에 가르는 질문·진찰이 없는 갈림길 → 매기지 않음(none)
+  const opt = { fill: false };
   function gates(def, toks) {
     if (!def || !def.gates || !def.gates.length) return null;
     const at = new Map(); toks.forEach((t, i) => { if (!at.has(t)) at.set(t, i); });
+    // 책에 질문이 없는 갈림길(fill, 2027-01-02 tools/gate_fill.py): 병력·진찰로 가를 수 있는 곳(H·B)은 AI 보충 질문을 붙여 둠.
+    // opt.fill 이 켜져 있을 때만 그 보충 질문으로 매김(교수님 답 전이라 기본은 끔) — 꺼져 있어도 했는지는 보여 줌(sug)
     const steps = def.gates.map(g => {
-      const hit = g.by.filter(t => at.has(t)), first = hit.length ? Math.min(...hit.map(t => at.get(t))) : null;
-      return { n: g.n, alt: g.alt, leaf: g.leaf, none: !g.by.length, ok: hit.length > 0, pe: hit.some(t => t.startsWith('pe:')), q: hit.some(t => t.startsWith('q:')),
-        first, by: hit, need: g.own && g.own.length ? g.own : g.by, bx: g.bx || {} };
+      const f = !g.by.length && g.fill && /[HB]/.test(g.fill.k) ? g.fill : null, ai = !!(f && opt.fill);
+      const by = ai ? f.sug : g.by, hit = by.filter(t => at.has(t)), first = hit.length ? Math.min(...hit.map(t => at.get(t))) : null;
+      return { n: g.n, alt: g.alt, leaf: g.leaf, none: !by.length, ok: hit.length > 0, pe: hit.some(t => t.startsWith('pe:')), q: hit.some(t => t.startsWith('q:')),
+        first, by: hit, need: ai ? f.sug : g.own && g.own.length ? g.own : g.by, bx: g.bx || {}, ai, fill: g.fill || null,
+        sug: f && !ai ? f.sug.filter(t => at.has(t)) : [] };
     });
     const E = steps.filter(s => !s.none), P = E.filter(s => s.ok), ord = P.map(s => s.first);
     const td = ord.every((x, i) => !i || x >= ord[i - 1]);           // 위 칸을 먼저 가르고 아래 칸으로(첫 질문 기준)
@@ -74,7 +79,7 @@
     if (E.length && !stop && td && E.length > 1) fb.push(['+', '위 갈림길부터 차례로 좁혀 내려갔습니다.']);
     if (stop) {
       const ex = stop.need.map(t => stop.bx[t]).filter(Boolean)[0];
-      fb.push(['-', `'${stop.n}' 갈림길(다른 갈래: ${stop.alt.slice(0, 3).join(', ') || '—'})의 질문(병력 질문·신체진찰)을 하지 않았습니다.` + (ex ? ` 예: ${ex.replace(/\s*\(책.*$/, '').slice(0, 60)}` : '')]);
+      fb.push(['-', `'${stop.n}' 갈림길(다른 갈래: ${stop.alt.slice(0, 3).join(', ') || '—'})의 질문(병력 질문·신체진찰)을 하지 않았습니다.` + (ex ? ` 예: ${ex.replace(/\s*\(책.*$/, '').slice(0, 60)}` : stop.ai ? ` 예(AI 보충): ${stop.fill.why}` : '')]);
     }
     if (P.length > 1 && !td) fb.push(['-', '아래 갈림길을 먼저 확인하고 위 갈림길은 나중에 확인했습니다 — 큰 갈래부터 좁혀 가세요.']);
     const end = steps[steps.length - 1];
@@ -112,5 +117,5 @@
     if (g.st === 'no') return good ? '필요한 것은 대부분 확인했지만 결론이 다릅니다. 모은 정보를 다시 해석해 보세요.' : '진단과 과정 모두 다시 살펴보세요.';
     return '';
   }
-  root.CaseEval = { goal, spoken, verdict, GOAL, run, gates, NAME, MAX };
+  root.CaseEval = { goal, spoken, verdict, GOAL, run, gates, NAME, MAX, opt };
 })(typeof window !== 'undefined' ? window : globalThis);
