@@ -1098,6 +1098,7 @@
         if (qq === part) hit = `약 ${s.mass.cm} cm 덩어리가 만져짐 — ${{ hard: '돌처럼 단단하고 경계가 불분명하며 잘 움직이지 않음', cystic: '말랑하고 경계가 뚜렷하며 잘 움직임', rubbery: '고무처럼 탄력 있고 경계가 뚜렷하며 잘 움직임' }[s.mass.kind] || '단단함'}.`;
       }
       if (this.p.gyneco && part === 'c') hit = '젖꼭지 아래에 단추 같은 말랑한 조직이 만져짐.';
+      if (this.p.galact && part === 'c') hit = (hit ? hit + ' ' : '') + '유륜 바깥쪽을 누르자 젖꼭지 여러 구멍에서 젖 같은 흰 분비물이 나옴.';   // 01-02 책 관련증례(뇌하수체샘종 젖분비)
       return { felt: (hit || '덩어리가 만져지지 않음.') + (s.warm ? ' 피부가 따뜻함.' : ''), say: s.tender ? '아, 거기 아파요.' : '' };
     },
   };
@@ -1407,6 +1408,7 @@
       if (p.prostate) f.push({ enlarged: '전립선이 고르게 커지고 고무처럼 탄력 있음, 가운데 고랑이 얕아짐.', hard: '전립선이 돌처럼 단단하고 울퉁불퉁하며 고랑이 만져지지 않음.', boggy: '전립선이 물렁하고 뜨거우며 누르면 몹시 아파함.' }[p.prostate]);
       else if (this.look().male) f.push('전립선 크기·단단함 정상, 가운데 고랑 만져짐.');
       if (p.mass) f.push(`${p.mass}시 방향에 단단한 덩어리가 만져짐.`);
+      if (p.tender) f.push(p.tender === 'R' ? '직장 오른쪽 벽을 누르면 아파함.' : '직장 벽을 누르면 양쪽 모두 아파함.');   // 01-02 책 관련증례(직장손가락검사 압통)
       f.push({ fresh: '장갑에 선홍색 피가 묻어 나옴.', melena: '장갑에 검고 끈적한 변이 묻어 나옴.', jelly: '장갑에 피 섞인 젤리 같은 점액이 묻어 나옴.' }[p.blood] || '장갑에 피가 묻어 나오지 않음.');
       const say = p.prostate === 'boggy' ? '아악! 너무 아파요!' : p.tender === 'R' ? '아! 오른쪽이 아파요.' : p.tender || p.pain ? '아파요…' : '';
       return { felt: f.join(' '), say };
@@ -1425,6 +1427,7 @@
       if (p.lesion) ell(g, cx + 30, cy - 20, 18, 12, '#9a3030', '#efe3b8');
       if (p.os === 'open') ell(g, cx, cy, 16, 9, '#3a1010'); else ell(g, cx, cy, 6, 4, '#5a2020');
       if (p.blood) { g.fillStyle = '#9a1010'; g.beginPath(); g.moveTo(cx - 6, cy + 4); g.quadraticCurveTo(cx - 10, cy + 80, cx, cy + 110); g.quadraticCurveTo(cx + 10, cy + 80, cx + 6, cy + 4); g.fill(); }
+      if (p.wallBlood) { ell(g, cx - 20, cy + 118, 46, 9, 'rgba(150,16,16,.85)'); ell(g, cx + 40, cy + 122, 20, 6, 'rgba(150,16,16,.7)'); }   // 01-02 질벽 소량 출혈(절박유산, 자궁경부에서 나오는 피 없음)
       const dc = { curd: '#f4f0e0', frothy: '#c8c860', grey: '#b8b8b0', pus: '#d8c060', foul: '#a89060' }[p.disch];
       if (dc) { ell(g, cx, cy + 105, 110, 24, dc); if (p.disch === 'curd') dots(g, BE.mulberry(8), 14, cx, cy + 100, 100, 18, 7, '#ffffff'); if (p.disch === 'frothy') for (let i = 0; i < 12; i++) ell(g, cx - 90 + i * 16, cy + 100 + (i % 3) * 5, 5, 5, null, 'rgba(255,255,255,.7)', 1.5); }
       note(g, '질경으로 본 자궁경부(도식, 실제 사진 아님)', cx, 585);
