@@ -391,6 +391,9 @@
         z = zo + miss + wob + slip; hp[0] += Math.abs(miss) * 0.5 + Math.abs(slip) * 0.3;
       } else { const e = ease((u - 0.78) / 0.22); hp = [lerp(low[0], rest[0], e) + Math.sin(Math.PI * e) * 0.05 * Hh, lerp(low[1], rest[1], e) + Math.sin(Math.PI * e) * 0.06 * Hh]; z = lerp(zo, z0, e); }
       const tr = trem(q, 1); z += tr[2]; hp[1] += tr[1];
+      // 실사(drawHtsPhoto, 01-02): 단계(up 올리기 / slide 정강이 따라 / down 내리기)·진행·옆으로 벗어난 거리(m)
+      out.htsPh = { s, st: u < 0.25 ? 'up' : u < 0.78 ? 'slide' : 'down', e: u < 0.25 ? u / 0.25 : u < 0.78 ? (u - 0.25) / 0.53 : (u - 0.78) / 0.22, dz: z - (u < 0.25 || u >= 0.78 ? z : zo) + tr[2], dy: tr[1] };
+      if (u >= 0.25 && u < 0.78) out.htsPh.dz = z - zo;
       // 발뒤꿈치 → 발목 목표, 발은 발등을 약간 굽힌 채
       const [hip, kn] = ik2(L.th, L.sh, hp[0] - 0.012 * Hh, hp[1] + L.ank + 0.01 * Hh);
       const lift = u < 0.25 ? ease(u / 0.25) : u < 0.78 ? 1 : 1 - ease((u - 0.78) / 0.22);     // 다리를 든 정도 → 바깥돌림(무릎이 바깥·아래로)
@@ -551,7 +554,7 @@
   };
   P.drawFootPhoto = function (g, s, u, sv, resp, big) {
     if (this.useBg === false || !this.bgImg) return false;
-    const suf = { y_m: '', m_m: '', s_m: '_om', e_m: '_om', y_f: '_yf', m_f: '_yf', s_f: '_of', e_f: '_of' }[this.av]; if (suf === undefined) return false;   // 외형에 맞는 발 사진(미성년자는 코드 그림)
+    const suf = { y_m: '', m_m: '', t_m: '', t_f: '_yf', s_m: '_om', e_m: '_om', y_f: '_yf', m_f: '_yf', s_f: '_of', e_f: '_of' }[this.av]; if (suf === undefined) return false;   // 외형에 맞는 발 사진(청소년은 20대 발 — 다리 사진과 같은 규칙, 소아는 코드 그림)
     const side = this.view === 'side', I = (k) => { const im = this.bgImg['bab_' + (side ? 'side' : 'sole') + '_' + k + suf]; return im && im.complete && im.naturalWidth ? im : null; };
     const base = I('neutral'); if (!base) return false;
     const mir = !side && s === 'L', X0 = 150, K = 0.75, C = (q) => [mir ? 1200 - (X0 + q[0] * K) : X0 + q[0] * K, q[1] * K];
@@ -613,6 +616,7 @@
   P.setLegPhotos = function (m) { this.legPh = m || {}; this.legIm = {}; };
   P.legSet = function () {
     if (this.useLegs === false || !this.legPh || !this.pose || (CLOSE[this.task] && !SIT_LEGS[this.task])) return null;
+    if (this.task === 'hts') return null;   // heel to shin 은 다리를 허리 위까지 들어 조각 사진이 깨짐 → 단계별 전신 사진(htsSet), 없으면 3D(01-02)
     const av = { t_m: 'y_m', t_f: 'y_f' }[this.av] || this.av;   // 청소년은 미성년자 사진을 만들지 않으므로 20대 다리 사진을 씀(다리만 보여 얼굴·나이 차이가 드러나지 않음). 소아는 코드 그림
     const v = (CLOSE[this.task] ? 'sit_' : '') + (this.view === 'side' ? 'side' : 'front'), d = this.legPh[av]; if (!d || !d[v]) return null;
     const key = av + v;      // 외형·시점별 조각 사진
@@ -801,16 +805,29 @@
       }
       warps.push([tip, m.R, [(e[2] * 0.8 + e[0] * 0.5) * K, -e[1] * K]]);
     } else if (t === 'ram') {
+      // 01-02 모핑: 손등 사진(ram_up)은 팔·손 자리가 손바닥 사진과 달라(오른손 20~50 px) 손 둘레만 섞으면 손이 둘로 보이고 아래팔과 따로 놀았음
+      // → drift 와 같이 손바닥 사진의 손은 손등 자리 쪽으로 a 만큼, 손등 사진의 손은 손바닥 자리 쪽으로 (1-a) 만큼 밀어 맞춘 뒤 그 손 둘레만 섞음.
+      //   뒤집는 순간은 짧게(a 가 0.38~0.62 에서만 바뀜) → 두 장이 겹쳐 보이는 시간을 줄임
       lay('rest', 1);
-      for (const s of ['R', 'L']) {
-        const q = ph[s]; if (!q) continue; const h = m.hand[s], a = sm(0.15, 0.85, q.flip); if (a <= 0.003) continue;
-        // 손바닥 → 손등 사진을 그 손 둘레에만, 가장자리는 흐리게(두 손이 가까워 경계가 안 보이게)
-        const tc = this._armTmp || (this._armTmp = document.createElement('canvas')), r = m.Rh * 1.5; tc.width = tc.height = Math.ceil(2 * r);
-        const x = tc.getContext('2d'); x.drawImage(I.ram_up, h[0] - r, h[1] - r, 2 * r, 2 * r, 0, 0, 2 * r, 2 * r);
-        const gr = x.createRadialGradient(r, r, r * 0.45, r, r, r); gr.addColorStop(0, '#000'); gr.addColorStop(1, 'rgba(0,0,0,0)');
-        x.globalCompositeOperation = 'destination-in'; x.fillStyle = gr; x.fillRect(0, 0, 2 * r, 2 * r);
-        c.globalAlpha = a; c.drawImage(tc, h[0] - r, h[1] - r); c.globalAlpha = 1;
-        warps.push([h, m.Rh * 1.6, [(q.off[0] + q.tr[2]) * K * 0.6, -(q.lift * 0.05 + q.off[1] * 0.3 + q.tr[1]) * K]]);
+      const up = m.hand_up || m.hand, Rw = m.Rh * 3.4, Rm = m.Rh * 2.5;
+      const t2 = this._armTmp2 || (this._armTmp2 = document.createElement('canvas')); if (t2.width !== Wp || t2.height !== Hp) { t2.width = Wp; t2.height = Hp; }
+      const x = t2.getContext('2d');
+      const HS = ['R', 'L'].filter((s) => ph[s]).map((s) => { const q = ph[s], h0 = m.hand[s], h1 = up[s], dv = [h1[0] - h0[0], h1[1] - h0[1]], a = sm(0.44, 0.56, q.flip); return { q, h0, h1, dv, a, hc: [h0[0] + dv[0] * a, h0[1] + dv[1] * a] }; });
+      // 두 손의 손바닥 사진 밀기를 먼저 모두(밀기 범위가 넓어 나중 손의 밀기가 먼저 얹은 손등 사진을 덮었음) → 그다음 손등 사진을 손마다 얹음
+      for (const o of HS) if (o.a > 0.003) warpPatch(c, I.rest, o.h0, Rw, [o.dv[0] * o.a, o.dv[1] * o.a]);
+      for (const { q, h0, h1, dv, a, hc } of HS) {
+        if (a > 0.003) {
+          x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, Wp, Hp); x.drawImage(I.ram_up, 0, 0, Wp, Hp);
+          warpPatch(x, I.ram_up, h1, Rw, [-dv[0] * (1 - a), -dv[1] * (1 - a)]);          // 손등 사진의 손을 같은 자리로
+          // 섞는 곳 = 손바닥 손 자리 ∪ 지금 손 자리 ∪ 손등 손 자리 (손바닥 사진의 손끝이 남아 보이지 않게)
+          const mk = this._armMk || (this._armMk = document.createElement('canvas')); if (mk.width !== Wp || mk.height !== Hp) { mk.width = Wp; mk.height = Hp; }
+          const y = mk.getContext('2d'); y.globalCompositeOperation = 'source-over'; y.clearRect(0, 0, Wp, Hp); y.globalCompositeOperation = 'lighten';
+          for (const q2 of [h0, hc, h1]) { const gr = y.createRadialGradient(q2[0], q2[1], Rm * 0.55, q2[0], q2[1], Rm); gr.addColorStop(0, '#000'); gr.addColorStop(1, 'rgba(0,0,0,0)'); y.fillStyle = gr; y.fillRect(q2[0] - Rm, q2[1] - Rm, 2 * Rm, 2 * Rm); }
+          y.globalCompositeOperation = 'source-over';
+          x.globalCompositeOperation = 'destination-in'; x.drawImage(mk, 0, 0); x.globalCompositeOperation = 'source-over';
+          c.globalAlpha = a; c.drawImage(t2, 0, 0); c.globalAlpha = 1;
+        }
+        warps.push([hc, m.Rh * 1.6, [(q.off[0] + q.tr[2]) * K * 0.6, -(q.lift * 0.05 + q.off[1] * 0.3 + q.tr[1]) * K]]);
       }
     } else if (t === 'drift') {
       const tt = ph.tt, sd = v.mir ? 'L' : 'R', os = v.mir ? 'R' : 'L';
@@ -851,6 +868,52 @@
     g.restore();
   };
 
+  // ------------------------------------------------------------------ heel to shin 실사(tools/genai_scenes.py hts, 01-02)
+  // 같은 구도(오른쪽 앞 비스듬히, 머리~발)에서 오른다리만 바꾼 5장: rest → lift → knee → mid → ankle. 단계마다 앞뒤 두 장을 고르고
+  // 발뒤꿈치를 서로의 자리로 밀어 섞음(모핑). 실조 = 발뒤꿈치 둘레를 옆으로 밂. 왼쪽 검사는 좌우 반전. 사진이 없는 외형(미성년자)은 3D·코드 그대로
+  P.setHtsPhotos = function (m) { this.htsPhotos = m || {}; this.htsIm = {}; };
+  P.htsSet = function () {
+    if (this.useLegs === false || this.task !== 'hts' || !this.htsPhotos || !this.pose || !this.pose.htsPh) return null;
+    const d = this.htsPhotos[this.av]; if (!d || !d.marks || !d.marks.heel || !['rest', 'lift', 'knee', 'mid', 'ankle'].every(n => d.img[n])) return null;
+    if (!this.htsIm[this.av]) { const I = this.htsIm[this.av] = {}; for (const n in d.img) { const im = new Image(); im.onload = () => this.draw(); im.src = d.img[n]; I[n] = im; } }
+    const I = this.htsIm[this.av]; for (const n in I) if (!I[n].complete || !I[n].naturalWidth) return null;
+    return { m: d.marks, I, mir: this.pose.htsPh.s === 'L' };
+  };
+  P.drawHtsPhoto = function (g, v) {
+    const m = v.m, I = v.I, ph = this.pose.htsPh, Wp = m.W, Hp = m.H, K = m.ppm, R = 0.24 * K;   // 미는 범위: 발 둘레만(넓으면 진찰대 모서리가 휨)
+    let cv = this._htsCv; if (!cv || cv.width !== Wp || cv.height !== Hp) { cv = this._htsCv = document.createElement('canvas'); cv.width = Wp; cv.height = Hp; }
+    const c = cv.getContext('2d'), e = clamp(ph.e, 0, 1);
+    let A, B, f;
+    if (ph.st === 'up') [A, B, f] = e < 0.5 ? ['rest', 'lift', e * 2] : ['lift', 'knee', e * 2 - 1];
+    else if (ph.st === 'slide') [A, B, f] = e < 0.5 ? ['knee', 'mid', e * 2] : ['mid', 'ankle', e * 2 - 1];
+    else [A, B, f] = ['ankle', 'rest', e];                                   // 내릴 때는 정강이에서 떼어 바로 내려놓음
+    f = ease(f);
+    const hA = m.heel[A], hB = m.heel[B];
+    const big = A === 'lift' || B === 'lift' || B === 'rest';                  // 다리를 크게 드는·내리는 구간: 밀지 않고 빨리 바꿈(밀면 발 조각이 남고, 오래 섞으면 다리가 둘로 보임)
+    let dv = big ? [0, 0] : [hB[0] - hA[0], hB[1] - hA[1]]; const dl = Math.hypot(dv[0], dv[1]), lim = 0.7 * R; if (dl > lim) dv = [dv[0] * lim / dl, dv[1] * lim / dl];   // 너무 멀면 미는 양을 줄이고 섞기로
+    c.clearRect(0, 0, Wp, Hp); c.drawImage(I[A], 0, 0, Wp, Hp); warpPatch(c, I[A], hA, R, [dv[0] * f, dv[1] * f]);
+    const t2 = this._htsTmp || (this._htsTmp = document.createElement('canvas')); if (t2.width !== Wp || t2.height !== Hp) { t2.width = Wp; t2.height = Hp; }
+    const x = t2.getContext('2d'); x.clearRect(0, 0, Wp, Hp); x.drawImage(I[B], 0, 0, Wp, Hp); warpPatch(x, I[B], hB, R, [-dv[0] * (1 - f), -dv[1] * (1 - f)]);
+    // 다리를 크게 드는 구간(lift)은 빨리 바꿈 — 두 장이 겹쳐 보이는 시간을 줄임
+    const a = big ? clamp((f - 0.46) / 0.08, 0, 1) : clamp((f - 0.3) / 0.4, 0, 1); if (a > 0) { c.globalAlpha = a; c.drawImage(t2, 0, 0); c.globalAlpha = 1; }
+    const hc = [lerp(hA[0], hB[0], f), lerp(hA[1], hB[1], f)];
+    // 화면: 사진 전체 세로 맞춤(가운데 900 px), 양옆은 흐린 같은 사진(팔 검사와 같음)
+    const k = H / Hp, ox = (W - Wp * k) / 2, kb = W / Wp, bk = this.av + 'hts' + (v.mir ? 'm' : '');
+    g.save(); g.fillStyle = '#d9dcdc'; g.fillRect(0, 0, W, H);
+    if (this._htsBgKey !== bk) {
+      const bc = this._htsBg || (this._htsBg = document.createElement('canvas')); bc.width = W; bc.height = H;
+      const y = bc.getContext('2d'); y.fillStyle = '#d9dcdc'; y.fillRect(0, 0, W, H); y.filter = 'blur(14px) brightness(0.96)'; y.drawImage(I.rest, 0, (H - Hp * kb) / 2, W, Hp * kb); y.filter = 'none';
+      this._htsBgKey = bk;
+    }
+    g.drawImage(this._htsBg, 0, 0, W, H);
+    g.translate(ox, 0); g.scale(k, k); if (v.mir) { g.translate(Wp, 0); g.scale(-1, 1); }
+    g.drawImage(cv, 0, 0);
+    // 실조·떨림: 정강이 위에서 옆으로 벗어남(사진에서 오른쪽 = 환자 왼쪽 바깥). 비스듬히 본 만큼 줄임
+    const dz = ph.st === 'slide' ? ph.dz : 0, dy = ph.dy || 0;
+    warpPatch(g, cv, hc, 0.16 * K, [dz * K * 0.8, -dy * K]);
+    g.restore();
+  };
+
   P.project = function (x, y, z) {               // 세계 좌표(m) → 화면
     const Hh = AV[this.av].h, lg = this._lg;
     if (lg && lg.close) {
@@ -884,10 +947,11 @@
     const g = this.g, dpr = this.c.width / W;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (this.task === 'babinski') { this.drawFoot(g); return; }
-    const arms = this.armSet();
-    const legs = arms ? null : this.legSet();
+    const hts = this.htsSet();
+    const arms = hts ? null : this.armSet();
+    const legs = arms || hts ? null : this.legSet();
     this._lg = legs ? this.legCam(legs) : null;
-    if (arms) this.drawArmPhoto(g, arms); else {
+    if (hts) this.drawHtsPhoto(g, hts); else if (arms) this.drawArmPhoto(g, arms); else {
     this.drawRoom(g);
     this.drawPrints(g);
     // 3D 환자(실사 모델): 걷기·서기 검사에서 켜져 있으면 2D 마네킹 대신. 그림자는 2D 로
@@ -920,9 +984,9 @@
       g.fillStyle = '#fff'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(this.hud, 26, 30);
     }
     g.font = '12px "IBM Plex Sans KR", sans-serif'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
-    g.fillStyle = 'rgba(40,50,55,0.75)'; g.textAlign = 'right'; g.fillText(arms ? (arms.mir ? '왼쪽 앞에서 비스듬히 봄' : '오른쪽 앞에서 비스듬히 봄') : this.view === 'side' ? (CLOSE[this.task] ? '오른쪽 앞에서 비스듬히 봄' : '옆에서 봄 · 환자 오른쪽이 보임') : '앞에서 봄 · 환자 오른쪽 = 화면 왼쪽', W - 14, 22);
-    if (arms || legs || (this.useBg !== false && this.bgImg && this.bgImg[this.bgKey()])) {
-      const tag = arms || legs ? 'AI 생성 이미지' : 'AI 생성 배경';
+    g.fillStyle = 'rgba(40,50,55,0.75)'; g.textAlign = 'right'; g.fillText(arms || hts ? ((arms || hts).mir ? '왼쪽 앞에서 비스듬히 봄' : '오른쪽 앞에서 비스듬히 봄') : this.view === 'side' ? (CLOSE[this.task] ? '오른쪽 앞에서 비스듬히 봄' : '옆에서 봄 · 환자 오른쪽이 보임') : '앞에서 봄 · 환자 오른쪽 = 화면 왼쪽', W - 14, 22);
+    if (arms || legs || hts || (this.useBg !== false && this.bgImg && this.bgImg[this.bgKey()])) {
+      const tag = arms || legs || hts ? 'AI 생성 이미지' : 'AI 생성 배경';
       g.font = '11px "IBM Plex Sans KR", sans-serif'; g.textAlign = 'left'; g.fillStyle = 'rgba(255,255,255,0.85)';
       g.strokeStyle = 'rgba(0,0,0,0.45)'; g.lineWidth = 3; g.strokeText(tag, 12, H - 10); g.fillText(tag, 12, H - 10);
     }
